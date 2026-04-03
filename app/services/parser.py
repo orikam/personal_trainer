@@ -1,4 +1,4 @@
-"""CSV parsing service for Stage 1 activity uploads."""
+"""CSV and FIT parsing service for Stage 1 activity uploads."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import csv
 from datetime import datetime
 from pathlib import Path
 from typing import TextIO
+
+from fitparse import FitFile
 
 from app.models.activity import Activity
 
@@ -40,18 +42,51 @@ def parse_csv(file_obj: TextIO) -> list[Activity]:
     return activities
 
 
+def parse_fit(file_obj: object) -> list[Activity]:
+    """Parse FIT activity data from a binary stream using session summaries only."""
+
+    try:
+        fitfile = FitFile(file_obj)
+        activities: list[Activity] = []
+
+        for session in fitfile.get_messages("session"):
+            data = {}
+            for field in session:
+                data[field.name] = field.value
+
+            activity = _build_fit_activity(data)
+            if activity is not None:
+                activities.append(activity)
+    except ParserError:
+        raise
+    except Exception as exc:
+        raise ParserError("Corrupted FIT file") from exc
+
+    if not activities:
+        raise ParserError("FIT file contains no valid sessions.")
+
+    return activities
+
+
 def parse_activity(source: TextIO | Path | str) -> list[Activity]:
-    """Parse CSV activity data from a stream or CSV file path."""
+    """Parse activity data from a stream or supported file path."""
 
     if hasattr(source, "read"):
+        source_name = getattr(source, "name", "")
+        if str(source_name).lower().endswith(".fit"):
+            return parse_fit(source)
         return parse_csv(source)
 
     file_path = Path(source)
-    if file_path.suffix.lower() != ".csv":
-        raise ParserError("Only CSV parsing is implemented; FIT parsing is not available.")
+    suffix = file_path.suffix.lower()
+    if suffix == ".csv":
+        with file_path.open("r", encoding="utf-8", newline="") as file_obj:
+            return parse_csv(file_obj)
+    if suffix == ".fit":
+        with file_path.open("rb") as file_obj:
+            return parse_fit(file_obj)
 
-    with file_path.open("r", encoding="utf-8", newline="") as file_obj:
-        return parse_csv(file_obj)
+    raise ParserError("Unsupported file type.")
 
 
 def _parse_row(row: dict[str, str | None], row_number: int) -> Activity:
@@ -85,6 +120,22 @@ def _parse_row(row: dict[str, str | None], row_number: int) -> Activity:
             minimum=0.0,
             minimum_inclusive=True,
         ),
+    )
+
+
+def _build_fit_activity(data: dict[str, object]) -> Activity | None:
+    date = data.get("start_time") or data.get("timestamp")
+    duration_min = data.get("total_timer_time", 0) / 60
+
+    if date is None or duration_min == 0:
+        return None
+
+    return Activity(
+        date=date,
+        distance_km=data.get("total_distance", 0) / 1000,
+        duration_min=duration_min,
+        avg_hr=data.get("avg_heart_rate"),
+        training_load=data.get("total_training_effect"),
     )
 
 

@@ -1,23 +1,63 @@
-"""Unit tests for the Stage 1 CSV parser."""
+"""Unit tests for the Stage 1 FIT parser."""
 
 from datetime import datetime
-from io import StringIO
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
 from app.models.activity import Activity
-from app.services.parser import ParserError, parse_csv
+from app.services import parser
+from app.services.parser import ParserError, parse_activity, parse_fit
 
 
-def test_parse_csv_returns_activities() -> None:
-    csv_data = StringIO(
-        "date,distance_km,duration_min,avg_hr,training_load\n"
-        "2026-03-28T07:15:00,10.5,52,148,83.4\n"
-        "2026-03-29T08:00:00,5.0,27,,\n"
+FIXTURE_PATH = Path(__file__).resolve().parent.parent / "fixtures" / "sample_activity.fit"
+
+
+class FakeField:
+    def __init__(self, name: str, value: Any) -> None:
+        self.name = name
+        self.value = value
+
+
+class GuardedFitFile:
+    def __init__(self, sessions: list[list[FakeField]]) -> None:
+        self._sessions = sessions
+
+    def get_messages(self, name: str):
+        assert name == "session"
+        return self._sessions
+
+    def __getattr__(self, name: str) -> Any:
+        if name in {"record", "lap", "event"}:
+            raise AssertionError(f"Unexpected access to {name} messages")
+        raise AttributeError(name)
+
+
+def make_session(**values: Any) -> list[FakeField]:
+    return [FakeField(name, value) for name, value in values.items()]
+
+
+def test_parse_fit_returns_activity_from_session_messages(monkeypatch: pytest.MonkeyPatch) -> None:
+    fit_file = GuardedFitFile(
+        [
+            make_session(
+                start_time=datetime(2026, 3, 28, 7, 15, 0),
+                total_distance=10500.0,
+                total_timer_time=3120.0,
+                avg_heart_rate=148,
+                total_training_effect=83.4,
+            )
+        ]
     )
+    fitfile_ctor = Mock(return_value=fit_file)
+    monkeypatch.setattr(parser, "FitFile", fitfile_ctor)
 
-    activities = parse_csv(csv_data)
+    activities = parse_fit(BytesIO(b"fit-bytes"))
 
+    fitfile_ctor.assert_called_once()
     assert activities == [
         Activity(
             date=datetime(2026, 3, 28, 7, 15, 0),
@@ -25,111 +65,132 @@ def test_parse_csv_returns_activities() -> None:
             duration_min=52.0,
             avg_hr=148,
             training_load=83.4,
+        )
+    ]
+
+
+def test_parse_fit_returns_multiple_activities_for_multiple_sessions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        parser,
+        "FitFile",
+        Mock(
+            return_value=GuardedFitFile(
+                [
+                    make_session(
+                        start_time=datetime(2026, 3, 28, 7, 15, 0),
+                        total_distance=10000.0,
+                        total_timer_time=3000.0,
+                        avg_heart_rate=145,
+                        total_training_effect=75.0,
+                    ),
+                    make_session(
+                        timestamp=datetime(2026, 3, 29, 8, 0, 0),
+                        total_distance=5000.0,
+                        total_timer_time=1800.0,
+                        avg_heart_rate=150,
+                        total_training_effect=40.0,
+                    ),
+                ]
+            )
+        ),
+    )
+
+    activities = parse_fit(BytesIO(b"fit-bytes"))
+
+    assert activities == [
+        Activity(
+            date=datetime(2026, 3, 28, 7, 15, 0),
+            distance_km=10.0,
+            duration_min=50.0,
+            avg_hr=145,
+            training_load=75.0,
         ),
         Activity(
             date=datetime(2026, 3, 29, 8, 0, 0),
             distance_km=5.0,
-            duration_min=27.0,
-            avg_hr=None,
-            training_load=None,
+            duration_min=30.0,
+            avg_hr=150,
+            training_load=40.0,
         ),
     ]
 
 
-
-def test_missing_required_columns_raises_parser_error() -> None:
-    csv_data = StringIO("date,distance_km\n2026-03-28T07:15:00,10.5\n")
-
-    with pytest.raises(ParserError, match="missing required columns: duration_min"):
-        parse_csv(csv_data)
-
-
-
-def test_invalid_date_raises_parser_error() -> None:
-    csv_data = StringIO(
-        "date,distance_km,duration_min\n"
-        "03/28/2026,10.5,52\n"
+def test_parse_fit_missing_optional_fields_become_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        parser,
+        "FitFile",
+        Mock(
+            return_value=GuardedFitFile(
+                [
+                    make_session(
+                        start_time=datetime(2026, 3, 28, 7, 15, 0),
+                        total_distance=10500.0,
+                        total_timer_time=3120.0,
+                    )
+                ]
+            )
+        ),
     )
 
-    with pytest.raises(ParserError, match="invalid ISO date"):
-        parse_csv(csv_data)
-
-
-
-def test_negative_distance_raises_parser_error() -> None:
-    csv_data = StringIO(
-        "date,distance_km,duration_min\n"
-        "2026-03-28T07:15:00,-1,52\n"
-    )
-
-    with pytest.raises(ParserError, match=r"distance_km must be >= 0.0"):
-        parse_csv(csv_data)
-
-
-
-def test_zero_or_negative_duration_raises_parser_error() -> None:
-    zero_duration = StringIO(
-        "date,distance_km,duration_min\n"
-        "2026-03-28T07:15:00,10.5,0\n"
-    )
-    negative_duration = StringIO(
-        "date,distance_km,duration_min\n"
-        "2026-03-28T07:15:00,10.5,-5\n"
-    )
-
-    with pytest.raises(ParserError, match=r"duration_min must be > 0.0"):
-        parse_csv(zero_duration)
-
-    with pytest.raises(ParserError, match=r"duration_min must be > 0.0"):
-        parse_csv(negative_duration)
-
-
-
-def test_invalid_avg_hr_raises_parser_error() -> None:
-    csv_data = StringIO(
-        "date,distance_km,duration_min,avg_hr\n"
-        "2026-03-28T07:15:00,10.5,52,0\n"
-    )
-
-    with pytest.raises(ParserError, match=r"avg_hr must be > 0"):
-        parse_csv(csv_data)
-
-
-
-def test_invalid_training_load_raises_parser_error() -> None:
-    csv_data = StringIO(
-        "date,distance_km,duration_min,training_load\n"
-        "2026-03-28T07:15:00,10.5,52,-3\n"
-    )
-
-    with pytest.raises(ParserError, match=r"training_load must be >= 0.0"):
-        parse_csv(csv_data)
-
-
-
-def test_empty_optional_fields_become_none() -> None:
-    csv_data = StringIO(
-        "date,distance_km,duration_min,avg_hr,training_load\n"
-        "2026-03-28T07:15:00,10.5,52, , \n"
-    )
-
-    activity = parse_csv(csv_data)[0]
+    activity = parse_fit(BytesIO(b"fit-bytes"))[0]
 
     assert activity.avg_hr is None
     assert activity.training_load is None
 
 
+def test_parse_fit_rejects_session_missing_date(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        parser,
+        "FitFile",
+        Mock(return_value=GuardedFitFile([make_session(total_distance=10500.0, total_timer_time=3120.0)])),
+    )
 
-def test_empty_file_raises_parser_error() -> None:
-    csv_data = StringIO("")
-
-    with pytest.raises(ParserError, match="empty or missing a header row"):
-        parse_csv(csv_data)
+    with pytest.raises(ParserError, match="contains no valid sessions"):
+        parse_fit(BytesIO(b"fit-bytes"))
 
 
+def test_parse_fit_rejects_session_with_zero_duration(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        parser,
+        "FitFile",
+        Mock(
+            return_value=GuardedFitFile(
+                [make_session(start_time=datetime(2026, 3, 28, 7, 15, 0), total_distance=10500.0)]
+            )
+        ),
+    )
 
-def test_header_only_csv_raises_parser_error() -> None:
-    csv_data = StringIO("date,distance_km,duration_min\n")
+    with pytest.raises(ParserError, match="contains no valid sessions"):
+        parse_fit(BytesIO(b"fit-bytes"))
 
-    with pytest.raises(ParserError, match="contains no activity rows"):
-        parse_csv(csv_data)
+
+def test_parse_fit_wraps_corrupted_fit_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(parser, "FitFile", Mock(side_effect=ValueError("bad fit")))
+
+    with pytest.raises(ParserError, match="Corrupted FIT file"):
+        parse_fit(BytesIO(b"not-a-fit"))
+
+
+def test_parse_fit_reads_real_fixture() -> None:
+    with FIXTURE_PATH.open("rb") as file_obj:
+        activities = parse_fit(file_obj)
+
+    assert len(activities) == 1
+    assert activities[0].date == datetime(2026, 4, 2, 15, 5, 48)
+    assert activities[0].distance_km == pytest.approx(6.49567)
+    assert activities[0].duration_min == pytest.approx(36.75485)
+    assert activities[0].avg_hr == 146
+    assert activities[0].training_load == 3.7
+
+
+def test_parse_activity_dispatches_real_fit_fixture() -> None:
+    activities = parse_activity(FIXTURE_PATH)
+
+    assert len(activities) == 1
+    assert activities[0].date == datetime(2026, 4, 2, 15, 5, 48)
+    assert activities[0].distance_km == pytest.approx(6.49567)
+    assert activities[0].duration_min == pytest.approx(36.75485)
+    assert activities[0].avg_hr == 146
+    assert activities[0].training_load == 3.7

@@ -1,18 +1,180 @@
-"""Parsing service placeholders for Stage 1 uploads."""
+"""CSV parsing service for Stage 1 activity uploads."""
 
+from __future__ import annotations
+
+import csv
 from datetime import datetime
 from pathlib import Path
+from typing import TextIO
 
 from app.models.activity import Activity
 
 
-def parse_activity(file_path: Path) -> Activity:
-    """Return a placeholder Activity for a raw uploaded file."""
+REQUIRED_COLUMNS = ("date", "distance_km", "duration_min")
 
+
+class ParserError(ValueError):
+    """Raised when uploaded activity data cannot be parsed."""
+
+
+def parse_csv(file_obj: TextIO) -> list[Activity]:
+    """Parse CSV activity data from a text stream into Activity objects."""
+
+    reader = csv.DictReader(file_obj)
+    fieldnames = reader.fieldnames
+    if not fieldnames:
+        raise ParserError("CSV file is empty or missing a header row.")
+
+    missing_columns = [column for column in REQUIRED_COLUMNS if column not in fieldnames]
+    if missing_columns:
+        missing = ", ".join(missing_columns)
+        raise ParserError(f"CSV is missing required columns: {missing}.")
+
+    activities: list[Activity] = []
+    for row_number, row in enumerate(reader, start=2):
+        activities.append(_parse_row(row, row_number))
+
+    if not activities:
+        raise ParserError("CSV file contains no activity rows.")
+
+    return activities
+
+
+def parse_activity(source: TextIO | Path | str) -> list[Activity]:
+    """Parse CSV activity data from a stream or CSV file path."""
+
+    if hasattr(source, "read"):
+        return parse_csv(source)
+
+    file_path = Path(source)
+    if file_path.suffix.lower() != ".csv":
+        raise ParserError("Only CSV parsing is implemented; FIT parsing is not available.")
+
+    with file_path.open("r", encoding="utf-8", newline="") as file_obj:
+        return parse_csv(file_obj)
+
+
+def _parse_row(row: dict[str, str | None], row_number: int) -> Activity:
     return Activity(
-        date=datetime.min,
-        distance_km=0.0,
-        duration_min=0.0,
-        avg_hr=None,
-        training_load=None,
+        date=_parse_iso_datetime(_require_value(row, "date", row_number), row_number),
+        distance_km=_parse_float(
+            _require_value(row, "distance_km", row_number),
+            field_name="distance_km",
+            row_number=row_number,
+            minimum=0.0,
+            minimum_inclusive=True,
+        ),
+        duration_min=_parse_float(
+            _require_value(row, "duration_min", row_number),
+            field_name="duration_min",
+            row_number=row_number,
+            minimum=0.0,
+            minimum_inclusive=False,
+        ),
+        avg_hr=_parse_optional_int(
+            row.get("avg_hr"),
+            field_name="avg_hr",
+            row_number=row_number,
+            minimum=0,
+            minimum_inclusive=False,
+        ),
+        training_load=_parse_optional_float(
+            row.get("training_load"),
+            field_name="training_load",
+            row_number=row_number,
+            minimum=0.0,
+            minimum_inclusive=True,
+        ),
+    )
+
+
+def _require_value(row: dict[str, str | None], field_name: str, row_number: int) -> str:
+    value = row.get(field_name)
+    if value is None or value.strip() == "":
+        raise ParserError(f"Row {row_number}: '{field_name}' is required.")
+    return value.strip()
+
+
+def _parse_iso_datetime(value: str, row_number: int) -> datetime:
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ParserError(f"Row {row_number}: invalid ISO date '{value}'.") from exc
+
+
+def _parse_float(
+    value: str,
+    *,
+    field_name: str,
+    row_number: int,
+    minimum: float,
+    minimum_inclusive: bool,
+) -> float:
+    try:
+        parsed = float(value)
+    except ValueError as exc:
+        raise ParserError(f"Row {row_number}: invalid {field_name} '{value}'.") from exc
+
+    if minimum_inclusive and parsed < minimum:
+        raise ParserError(f"Row {row_number}: {field_name} must be >= {minimum}.")
+    if not minimum_inclusive and parsed <= minimum:
+        raise ParserError(f"Row {row_number}: {field_name} must be > {minimum}.")
+    return parsed
+
+
+def _parse_optional_float(
+    value: str | None,
+    *,
+    field_name: str,
+    row_number: int,
+    minimum: float,
+    minimum_inclusive: bool,
+) -> float | None:
+    if value is None or value.strip() == "":
+        return None
+    return _parse_float(
+        value.strip(),
+        field_name=field_name,
+        row_number=row_number,
+        minimum=minimum,
+        minimum_inclusive=minimum_inclusive,
+    )
+
+
+def _parse_int(
+    value: str,
+    *,
+    field_name: str,
+    row_number: int,
+    minimum: int,
+    minimum_inclusive: bool,
+) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise ParserError(f"Row {row_number}: invalid {field_name} '{value}'.") from exc
+
+    if minimum_inclusive and parsed < minimum:
+        raise ParserError(f"Row {row_number}: {field_name} must be >= {minimum}.")
+    if not minimum_inclusive and parsed <= minimum:
+        raise ParserError(f"Row {row_number}: {field_name} must be > {minimum}.")
+    return parsed
+
+
+def _parse_optional_int(
+    value: str | None,
+    *,
+    field_name: str,
+    row_number: int,
+    minimum: int,
+    minimum_inclusive: bool,
+) -> int | None:
+    if value is None or value.strip() == "":
+        return None
+    return _parse_int(
+        value.strip(),
+        field_name=field_name,
+        row_number=row_number,
+        minimum=minimum,
+        minimum_inclusive=minimum_inclusive,
     )

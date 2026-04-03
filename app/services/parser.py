@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import csv
 from datetime import datetime
-from pathlib import Path
 from typing import TextIO
 
 from fitparse import FitFile
@@ -68,23 +67,15 @@ def parse_fit(file_obj: object) -> list[Activity]:
     return activities
 
 
-def parse_activity(source: TextIO | Path | str) -> list[Activity]:
-    """Parse activity data from a stream or supported file path."""
+def parse_activity(file_obj: object, filename: str) -> list[Activity]:
+    """Parse activity data from an open file object using the filename extension."""
 
-    if hasattr(source, "read"):
-        source_name = getattr(source, "name", "")
-        if str(source_name).lower().endswith(".fit"):
-            return parse_fit(source)
-        return parse_csv(source)
+    normalized_filename = filename.lower()
 
-    file_path = Path(source)
-    suffix = file_path.suffix.lower()
-    if suffix == ".csv":
-        with file_path.open("r", encoding="utf-8", newline="") as file_obj:
-            return parse_csv(file_obj)
-    if suffix == ".fit":
-        with file_path.open("rb") as file_obj:
-            return parse_fit(file_obj)
+    if normalized_filename.endswith(".csv"):
+        return parse_csv(file_obj)
+    if normalized_filename.endswith(".fit"):
+        return parse_fit(file_obj)
 
     raise ParserError("Unsupported file type.")
 

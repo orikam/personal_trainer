@@ -1,7 +1,7 @@
-"""Unit tests for the Stage 1 FIT parser."""
+"""Unit tests for the Stage 1 activity parser."""
 
 from datetime import datetime
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
@@ -186,7 +186,8 @@ def test_parse_fit_reads_real_fixture() -> None:
 
 
 def test_parse_activity_dispatches_real_fit_fixture() -> None:
-    activities = parse_activity(FIXTURE_PATH)
+    with FIXTURE_PATH.open("rb") as file_obj:
+        activities = parse_activity(file_obj, FIXTURE_PATH.name)
 
     assert len(activities) == 1
     assert activities[0].date == datetime(2026, 4, 2, 15, 5, 48)
@@ -194,3 +195,40 @@ def test_parse_activity_dispatches_real_fit_fixture() -> None:
     assert activities[0].duration_min == pytest.approx(36.75485)
     assert activities[0].avg_hr == 146
     assert activities[0].training_load == 3.7
+
+
+def test_parse_activity_dispatches_to_csv_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    expected = [Mock(spec=Activity)]
+    parse_csv_mock = Mock(return_value=expected)
+    parse_fit_mock = Mock()
+    file_obj = StringIO("date,distance_km,duration_min\n2026-03-28T07:15:00,10.5,52\n")
+
+    monkeypatch.setattr(parser, "parse_csv", parse_csv_mock)
+    monkeypatch.setattr(parser, "parse_fit", parse_fit_mock)
+
+    result = parse_activity(file_obj, "WORKOUT.CSV")
+
+    assert result == expected
+    parse_csv_mock.assert_called_once_with(file_obj)
+    parse_fit_mock.assert_not_called()
+
+
+def test_parse_activity_dispatches_to_fit_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    expected = [Mock(spec=Activity)]
+    parse_csv_mock = Mock()
+    parse_fit_mock = Mock(return_value=expected)
+    file_obj = BytesIO(b"fit-bytes")
+
+    monkeypatch.setattr(parser, "parse_csv", parse_csv_mock)
+    monkeypatch.setattr(parser, "parse_fit", parse_fit_mock)
+
+    result = parse_activity(file_obj, "WORKOUT.FIT")
+
+    assert result == expected
+    parse_fit_mock.assert_called_once_with(file_obj)
+    parse_csv_mock.assert_not_called()
+
+
+def test_parse_activity_rejects_unsupported_extension() -> None:
+    with pytest.raises(ParserError, match="Unsupported file type"):
+        parse_activity(BytesIO(b"unsupported"), "workout.gpx")

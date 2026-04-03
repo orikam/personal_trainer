@@ -1,5 +1,6 @@
 """System-level placeholder test for the Stage 1 upload flow."""
 
+from datetime import datetime
 from pathlib import Path
 
 from app.services.parser import parse_activity
@@ -14,4 +15,8 @@ def test_full_flow_placeholder() -> None:
     activity = parse_activity(stored_path)
 
     assert stored_path == Path("data/uploads/run.fit")
-    assert activity.source_path == stored_path
+    assert activity.date == datetime.min
+    assert activity.distance_km == 0.0
+    assert activity.duration_min == 0.0
+    assert activity.avg_hr is None
+    assert activity.training_load is None

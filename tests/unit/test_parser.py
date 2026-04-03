@@ -1,5 +1,6 @@
 """Unit tests for the Stage 1 parser placeholder."""
 
+from datetime import datetime
 from pathlib import Path
 
 from app.models.activity import Activity
@@ -12,4 +13,8 @@ def test_parse_activity_returns_activity_placeholder() -> None:
     activity = parse_activity(Path("sample.fit"))
 
     assert isinstance(activity, Activity)
-    assert activity.source_type == ".fit"
+    assert activity.date == datetime.min
+    assert activity.distance_km == 0.0
+    assert activity.duration_min == 0.0
+    assert activity.avg_hr is None
+    assert activity.training_load is None

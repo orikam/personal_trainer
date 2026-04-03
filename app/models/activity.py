@@ -1,14 +1,14 @@
-"""Activity domain model placeholders for Stage 1."""
+"""Activity data model for Stage 1."""
 
-from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Optional
 
 
-@dataclass(slots=True)
+@dataclass
 class Activity:
-    """Minimal activity representation parsed from an upload."""
-
-    source_path: Path
-    source_type: str
-    metadata: dict[str, Any] = field(default_factory=dict)
+    date: datetime
+    distance_km: float
+    duration_min: float
+    avg_hr: Optional[int]
+    training_load: Optional[float]

@@ -17,7 +17,7 @@ def save_uploaded_file(
     uploads_dir: Path = DEFAULT_UPLOADS_DIR,
     now_provider: Callable[[], datetime] | None = None,
 ) -> Path:
-    """Persist uploaded binary content and return its saved path."""
+    """Persist uploaded bytes under a timestamped, sanitized filename."""
 
     timestamp = _format_timestamp((now_provider or _utc_now)())
     sanitized_filename = _sanitize_filename(original_filename)
@@ -30,14 +30,20 @@ def save_uploaded_file(
 
 
 def _utc_now() -> datetime:
+    """Return the current UTC time."""
+
     return datetime.now(timezone.utc)
 
 
 def _format_timestamp(value: datetime) -> str:
+    """Format a datetime as the UTC timestamp prefix used for saved uploads."""
+
     return value.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
 def _sanitize_filename(original_filename: str) -> str:
+    """Collapse an uploaded filename into a filesystem-safe basename."""
+
     filename = Path(original_filename).name.strip()
     filename = filename.replace(" ", "_")
     filename = _UNSAFE_FILENAME_CHARS.sub("_", filename)

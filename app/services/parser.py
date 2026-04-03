@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import csv
 from datetime import datetime
-from typing import TextIO
+from typing import Iterable, TextIO
 
 from fitparse import FitFile
 
@@ -49,11 +49,7 @@ def parse_fit(file_obj: object) -> list[Activity]:
         activities: list[Activity] = []
 
         for session in fitfile.get_messages("session"):
-            data = {}
-            for field in session:
-                data[field.name] = field.value
-
-            activity = _build_fit_activity(data)
+            activity = _build_fit_activity(_session_to_dict(session))
             if activity is not None:
                 activities.append(activity)
     except ParserError:
@@ -81,6 +77,8 @@ def parse_activity(file_obj: object, filename: str) -> list[Activity]:
 
 
 def _parse_row(row: dict[str, str | None], row_number: int) -> Activity:
+    """Build an Activity from a validated CSV row."""
+
     return Activity(
         date=_parse_iso_datetime(_require_value(row, "date", row_number), row_number),
         distance_km=_parse_float(
@@ -114,7 +112,18 @@ def _parse_row(row: dict[str, str | None], row_number: int) -> Activity:
     )
 
 
+def _session_to_dict(session: Iterable[object]) -> dict[str, object]:
+    """Extract FIT session fields into a plain mapping."""
+
+    session_data: dict[str, object] = {}
+    for field in session:
+        session_data[field.name] = field.value
+    return session_data
+
+
 def _build_fit_activity(data: dict[str, object]) -> Activity | None:
+    """Build an Activity from FIT session summary data when required fields exist."""
+
     date = data.get("start_time") or data.get("timestamp")
     duration_min = data.get("total_timer_time", 0) / 60
 
@@ -131,6 +140,8 @@ def _build_fit_activity(data: dict[str, object]) -> Activity | None:
 
 
 def _require_value(row: dict[str, str | None], field_name: str, row_number: int) -> str:
+    """Return a stripped required value or raise a row-specific parsing error."""
+
     value = row.get(field_name)
     if value is None or value.strip() == "":
         raise ParserError(f"Row {row_number}: '{field_name}' is required.")
@@ -138,6 +149,8 @@ def _require_value(row: dict[str, str | None], field_name: str, row_number: int)
 
 
 def _parse_iso_datetime(value: str, row_number: int) -> datetime:
+    """Parse an ISO-8601 datetime string into a naive or aware datetime."""
+
     try:
         return datetime.fromisoformat(value)
     except ValueError as exc:
@@ -152,15 +165,20 @@ def _parse_float(
     minimum: float,
     minimum_inclusive: bool,
 ) -> float:
+    """Parse and validate a float field from CSV input."""
+
     try:
         parsed = float(value)
     except ValueError as exc:
         raise ParserError(f"Row {row_number}: invalid {field_name} '{value}'.") from exc
 
-    if minimum_inclusive and parsed < minimum:
-        raise ParserError(f"Row {row_number}: {field_name} must be >= {minimum}.")
-    if not minimum_inclusive and parsed <= minimum:
-        raise ParserError(f"Row {row_number}: {field_name} must be > {minimum}.")
+    _validate_minimum(
+        parsed,
+        field_name=field_name,
+        row_number=row_number,
+        minimum=minimum,
+        minimum_inclusive=minimum_inclusive,
+    )
     return parsed
 
 
@@ -172,6 +190,8 @@ def _parse_optional_float(
     minimum: float,
     minimum_inclusive: bool,
 ) -> float | None:
+    """Parse an optional float field, treating blank values as missing."""
+
     if value is None or value.strip() == "":
         return None
     return _parse_float(
@@ -191,15 +211,20 @@ def _parse_int(
     minimum: int,
     minimum_inclusive: bool,
 ) -> int:
+    """Parse and validate an integer field from CSV input."""
+
     try:
         parsed = int(value)
     except ValueError as exc:
         raise ParserError(f"Row {row_number}: invalid {field_name} '{value}'.") from exc
 
-    if minimum_inclusive and parsed < minimum:
-        raise ParserError(f"Row {row_number}: {field_name} must be >= {minimum}.")
-    if not minimum_inclusive and parsed <= minimum:
-        raise ParserError(f"Row {row_number}: {field_name} must be > {minimum}.")
+    _validate_minimum(
+        parsed,
+        field_name=field_name,
+        row_number=row_number,
+        minimum=minimum,
+        minimum_inclusive=minimum_inclusive,
+    )
     return parsed
 
 
@@ -211,6 +236,8 @@ def _parse_optional_int(
     minimum: int,
     minimum_inclusive: bool,
 ) -> int | None:
+    """Parse an optional integer field, treating blank values as missing."""
+
     if value is None or value.strip() == "":
         return None
     return _parse_int(
@@ -220,3 +247,19 @@ def _parse_optional_int(
         minimum=minimum,
         minimum_inclusive=minimum_inclusive,
     )
+
+
+def _validate_minimum(
+    value: float | int,
+    *,
+    field_name: str,
+    row_number: int,
+    minimum: float | int,
+    minimum_inclusive: bool,
+) -> None:
+    """Raise a consistent validation error when a numeric field is below its minimum."""
+
+    if minimum_inclusive and value < minimum:
+        raise ParserError(f"Row {row_number}: {field_name} must be >= {minimum}.")
+    if not minimum_inclusive and value <= minimum:
+        raise ParserError(f"Row {row_number}: {field_name} must be > {minimum}.")

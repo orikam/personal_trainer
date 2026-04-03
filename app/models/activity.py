@@ -2,13 +2,14 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional
 
 
 @dataclass
 class Activity:
+    """Parsed activity summary used across parsing, storage, and tests."""
+
     date: datetime
     distance_km: float
     duration_min: float
-    avg_hr: Optional[int]
-    training_load: Optional[float]
+    avg_hr: int | None
+    training_load: float | None

@@ -1,5 +1,7 @@
 Commit instructions for this repository:
 
+- Always run Python, pip, and pytest commands through `.venv\Scripts\python`.
+- If dependencies may be missing, install or verify them with `.venv\Scripts\python -m pip install -r requirements.txt`.
 - Every commit must include my signing.
 - Every commit message must explain what was done.
 - Every commit message must explain why this approach was taken.

@@ -1,0 +1,6 @@
+Commit instructions for this repository:
+
+- Every commit must include my signing.
+- Every commit message must explain what was done.
+- Every commit message must explain why this approach was taken.
+- Every commit message should include the basic implementation arc when relevant.
